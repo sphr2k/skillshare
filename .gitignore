@@ -1,1 +1,4 @@
 .DS_Store
+__pycache__/
+# Machine-local: paths, targets and MCP; skillshare refuses to push it.
+/config.yaml
