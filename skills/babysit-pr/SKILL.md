@@ -12,8 +12,14 @@ do not add a paid or separate-model review requirement.
 ## Waiting
 
 Never write your own watcher, polling loop, or `sleep` loop. Use one watcher
-per PR: `watch_pull_request` in T3 Code, `pr-wait` everywhere else. Never run
-both on the same PR. Every watcher on a GitHub account shares one rate limit.
+per PR. Every watcher on a GitHub account shares one rate limit.
+
+**If a `watch_pull_request` tool exists (T3 Code), it is the only way to wait
+on a PR.** This holds even when the tool is deferred: load it, do not skip it.
+In T3 Code never use `pr-wait`, `gh event listen`, `gh pr checks --watch`,
+`gh run watch`, a Monitor or a background poll for a PR, not even "briefly"
+or "just this once". Use `pr-wait` only when no `watch_pull_request` tool
+exists.
 
 ### In T3 Code: `watch_pull_request`
 
@@ -55,6 +61,11 @@ unresolved threads, PR closed), and 2 on bad input.
 - `ready`: optionally wait for a configured Greptile/Macroscope review;
   never invoke it for a repo without these bots.
 - `any-change`: exit on the first event.
+
+It wakes on GitHub's PR event stream (`gh event listen`) instead of polling
+every few seconds, with a slow poll for comments and base moves, and falls back
+to plain polling where the event API is unavailable. Never wrap it in your own
+`gh event listen` or loop.
 
 In Codex, use the available command/monitor tooling. Do not promise
 autonomous resumption when the harness cannot wake the agent. If no monitor

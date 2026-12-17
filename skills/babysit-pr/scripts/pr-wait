@@ -2,6 +2,7 @@
 """pr-wait: watch one GitHub pull request and print one line per real event.
 
   pr-wait <pr> [--repo owner/name] [--until green|ready|any-change] [--interval 20]
+          [--fallback 300] [--no-events]
 
 <pr> is a PR number or PR URL. Without --repo, the repo comes from the URL or
 from the current checkout. Stdout carries only events, one line each, so a
@@ -37,6 +38,16 @@ CodeRabbit is advisory: pr-wait reports it but never waits for it. Comment
 edits are never events, and top-level comments from CI and deploy bots
 (github-actions, Vercel) are skipped, because checks already carry that news.
 
+Waking
+  pr-wait keeps `gh event listen --follow` open on the PR (GitHub event
+  subscriptions) and reads the PR right after each event: a check suite
+  finished, a review, a push, a state change, a merge conflict. Plain comments,
+  thread replies and base-branch moves have no event, so a slow poll every
+  --fallback seconds still catches them. After a change it polls again within
+  --interval seconds until the checks settle. When the event API is not
+  available (no account access, older gh, GHE), or with --no-events, pr-wait
+  polls every --interval seconds.
+
 State lives in ~/.local/state/pr-wait/. A lock makes a second watcher for the
 same PR exit at once. A state file lets a restarted watcher report what arrived
 while no watcher ran. The first run for a PR records what already exists and
@@ -51,9 +62,12 @@ import hashlib
 import html
 import json
 import os
+import queue
 import re
+import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -68,6 +82,18 @@ STATE_DIR = Path.home() / ".local" / "state" / "pr-wait"
 # instead of replaying hours of comments as new events.
 STALE_STATE_SECONDS = 6 * 3600
 MAX_FAILED_POLLS = 10
+EVENT_TYPES = ",".join(
+    f"com.github.pull_request.{name}.v1"
+    for name in ("check_suite.status.changed", "review.submitted", "state.changed", "head.changed", "merge_conflict")
+)
+# gh prints this to stderr each time the stream (re)attaches. Earlier events are
+# not replayed, so an attach is a reason to read the PR again.
+ATTACHED = "Listening for events"
+# A listener that dies this many times without attaching means no event API.
+MAX_LISTENER_FAILURES = 3
+# Events arrive in bursts (several check suites at once). Collect them briefly
+# so one burst costs one poll.
+EVENT_DEBOUNCE_SECONDS = 3
 TRANSIENT = re.compile(
     r"HTTP (5\d\d|429)|rate limit|timed? ?out|connection (reset|refused)|EOF|"
     r"temporar|could not resolve host|TLS handshake|Something went wrong",
@@ -245,9 +271,110 @@ def required_checks(repo: str, base: str) -> set[str]:
     return names
 
 
+class EventListener:
+    """Keeps `gh event listen --follow` open and turns its output into wakes.
+
+    wait(timeout) returns "event", "attached" or "timeout". After repeated
+    failures to attach it disables itself and wait() just sleeps."""
+
+    def __init__(self, url: str) -> None:
+        self.command = ["gh", "event", "listen", "--resource", url, "--event", EVENT_TYPES, "--follow", "--jq", ".type"]
+        self.debounce = EVENT_DEBOUNCE_SECONDS
+        self.last_error = ""
+        self.wakes: queue.Queue[str] = queue.Queue()
+        self.proc: subprocess.Popen[str] | None = None
+        self.failures = 0
+        self.attached = False
+        self.enabled = True
+
+    def start(self) -> None:
+        self.attached = False
+        try:
+            self.proc = subprocess.Popen(
+                self.command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+        except OSError as error:
+            self.disable(f"cannot start gh event listen: {error}")
+            return
+        proc = self.proc
+        threading.Thread(target=self.read_stdout, args=(proc,), daemon=True).start()
+        threading.Thread(target=self.read_stderr, args=(proc,), daemon=True).start()
+
+    def read_stdout(self, proc: subprocess.Popen[str]) -> None:
+        assert proc.stdout
+        for line in proc.stdout:
+            if line.strip():
+                self.wakes.put("event")
+        proc.wait()
+        self.wakes.put("exit")
+
+    def read_stderr(self, proc: subprocess.Popen[str]) -> None:
+        assert proc.stderr
+        last = ""
+        for line in proc.stderr:
+            line = line.strip()
+            if ATTACHED in line:
+                self.attached = True
+                self.failures = 0
+                self.wakes.put("attached")
+            elif line and not line.startswith("Changes made before"):
+                last = line
+                log(f"gh event listen: {line}")
+        self.last_error = last
+
+    def disable(self, reason: str) -> None:
+        if self.enabled:
+            log(f"event API unavailable ({reason}); polling instead")
+        self.enabled = False
+        self.stop()
+
+    def stop(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+    def wait(self, timeout: float) -> str:
+        if not self.enabled:
+            time.sleep(timeout)
+            return "timeout"
+        if self.proc is None:
+            self.start()
+            if not self.enabled:
+                time.sleep(timeout)
+                return "timeout"
+        try:
+            wake = self.wakes.get(timeout=timeout)
+        except queue.Empty:
+            return "timeout"
+        if wake == "exit":
+            # The stream ended. Restart it; give up after repeated failures.
+            if not self.attached:
+                self.failures += 1
+            if self.failures >= MAX_LISTENER_FAILURES:
+                self.disable(self.last_error or "gh event listen kept exiting")
+            else:
+                time.sleep(min(30, 2 ** self.failures))
+                self.start()
+            return "attached"  # anything may have happened while it was down
+        time.sleep(self.debounce)
+        while True:  # coalesce the rest of the burst
+            try:
+                if self.wakes.get_nowait() == "exit":
+                    self.wakes.put("exit")
+                    break
+            except queue.Empty:
+                break
+        return wake
+
+
 class Watcher:
-    def __init__(self, repo: str, pr: int, until: str, interval: int) -> None:
+    def __init__(self, repo: str, pr: int, until: str, interval: int, fallback: int = 300, events: bool = True) -> None:
         self.repo, self.pr, self.until, self.interval = repo, pr, until, interval
+        self.fallback = max(fallback, interval)
+        self.listener = EventListener(f"https://github.com/{repo}/pull/{pr}") if events else None
         self.owner, self.name = repo.split("/")
         self.path = STATE_DIR / f"{repo.replace('/', '__')}__{pr}.json"
         state = self.load()
@@ -259,6 +386,8 @@ class Watcher:
         self.events = 0
         self.required: set[str] | None = None
         self.prev_snapshot: list[tuple[str, str]] | None = None
+        self.prev_settled = False
+        self.woken = False
         self.pr_files: dict[str, set[str]] = {}
 
     def load(self) -> Json | None:
@@ -520,9 +649,32 @@ class Watcher:
         if self.until == "any-change" and self.events:
             self.finish(0)
 
+    def pause(self, failed: bool) -> None:
+        """Sleep until the next poll: an event, or the interval or fallback."""
+        if self.listener is None:
+            time.sleep(self.interval)
+            return
+        # Poll again soon while the checks are still changing (they register
+        # over a few seconds after a push), right after an event (the API can
+        # lag behind it), or after an error. Otherwise wait for the next event,
+        # with a slow poll as a backstop for what has no event.
+        quick = failed or not self.prev_settled or self.woken or not self.listener.enabled
+        self.woken = self.listener.wait(self.interval if quick else self.fallback) != "timeout"
+
     def run(self) -> NoReturn:
         failures = 0
+        if self.listener is not None:
+            # Attach before the first read, so nothing between the two is lost.
+            self.listener.start()
+        try:
+            self.loop(failures)
+        finally:
+            if self.listener is not None:
+                self.listener.stop()
+
+    def loop(self, failures: int) -> NoReturn:
         while True:
+            before = self.prev_snapshot
             try:
                 self.poll()
                 failures = 0
@@ -538,7 +690,8 @@ class Watcher:
                 if self.baseline:
                     log(f"baseline recorded for {self.repo}#{self.pr}; reporting only new events")
                 self.baseline = False
-            time.sleep(self.interval)
+            self.prev_settled = before == self.prev_snapshot
+            self.pause(failures > 0)
 
 
 def main() -> None:
@@ -546,11 +699,17 @@ def main() -> None:
     parser.add_argument("pr", nargs="?", help="PR number or URL")
     parser.add_argument("--repo", help="owner/name (default: from the URL or the current checkout)")
     parser.add_argument("--until", choices=("green", "ready", "any-change"), default="green")
-    parser.add_argument("--interval", type=int, default=20, help="seconds between polls (default 20, min 5)")
+    parser.add_argument("--interval", type=int, default=20,
+                        help="seconds between quick polls, and between all polls without events (default 20, min 5)")
+    parser.add_argument("--fallback", type=int, default=300,
+                        help="longest wait for an event before polling anyway (default 300)")
+    parser.add_argument("--no-events", action="store_true", help="poll only; do not use the GitHub event API")
     args = parser.parse_args()
     repo, pr = parse_target(args.pr, args.repo)
     _lock = lock(repo, pr)
-    Watcher(repo, pr, args.until, max(args.interval, 5)).run()
+    # Exit through finally on SIGTERM too, so the gh listener does not outlive us.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    Watcher(repo, pr, args.until, max(args.interval, 5), args.fallback, not args.no_events).run()
 
 
 if __name__ == "__main__":
