@@ -1,6 +1,19 @@
 {
   "version": 1,
   "entries": {
+    "ponytail": {
+      "source": "github.com/DietrichGebert/ponytail/skills/ponytail",
+      "type": "github-subdir",
+      "installed_at": "2026-12-13T23:56:09.923027+01:00",
+      "repo_url": "https://github.com/DietrichGebert/ponytail.git",
+      "subdir": "skills/ponytail",
+      "version": "5cc6136",
+      "tree_hash": "e8d3fa76e7ff9223a784dbd4bcfc9ff46b3fa55d",
+      "commit": "5cc61361772831d090f2f4c37129580d3be692ff",
+      "file_hashes": {
+        "SKILL.md": "sha256:9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509"
+      }
+    },
     "skillshare": {
       "source": "github.com/runkids/skillshare/skills/skillshare",
       "type": "github-subdir",
@@ -38,6 +51,25 @@
       "repo_url": "https://github.com/runkids/skillshare.git",
       "skills": [
         "skills/skillshare"
+      ]
+    },
+    {
+      "repo_url": "https://github.com/DietrichGebert/ponytail.git",
+      "skills": [
+        ".openclaw/skills/ponytail",
+        ".openclaw/skills/ponytail-audit",
+        ".openclaw/skills/ponytail-debt",
+        ".openclaw/skills/ponytail-gain",
+        ".openclaw/skills/ponytail-help",
+        ".openclaw/skills/ponytail-review",
+        ".openclaw/skills/ponytail-task-to-pr",
+        "skills/ponytail",
+        "skills/ponytail-audit",
+        "skills/ponytail-debt",
+        "skills/ponytail-gain",
+        "skills/ponytail-help",
+        "skills/ponytail-review",
+        "skills/ponytail-task-to-pr"
       ]
     }
   ]
