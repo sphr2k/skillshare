@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""wait-for: wait until a state is reached, deterministically. Run it in the background.
+
+  wait-for cmd --done REGEX [--fail REGEX] [--every 30] [--timeout 20m] -- COMMAND [ARG...]
+  wait-for run RUN_ID|RUN_URL [--repo owner/name] [--every 30] [--timeout 20m]
+  wait-for run --workflow FILE --sha SHA [--repo owner/name] [--every 30] [--timeout 20m]
+
+Each round reads the state and prints "HH:MM:SS <state>" when the state differs from
+the previous round, so a monitor wakes only on change and a log keeps the history.
+The first terminal state ends the run with one last line:
+
+  DONE <state>      exit 0
+  FAILED <state>    exit 1
+  TIMEOUT <state>   exit 124, with the last state seen
+  usage error       exit 2
+
+cmd
+  The state is the last non-empty stdout line of COMMAND. --done is searched first,
+  then --fail (Python regex). A COMMAND that exits non-zero, crashes or hangs gives the
+  state "unreadable (...)" and the next round runs: one failed read never ends the wait.
+
+run
+  A GitHub Actions run, read with gh. --workflow and --sha wait for that workflow's run
+  on that commit to appear, then follow the newest one. Conclusion success is DONE;
+  every other conclusion is FAILED, with the failed jobs and the run URL.
+
+--timeout is at most 20m. A longer wait belongs on a timer, not in a longer poll.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from typing import NoReturn
+
+MAX_TIMEOUT = 20 * 60
+MIN_EVERY = 5
+READ_TIMEOUT = 60
+FAILED_JOB = ("failure", "cancelled", "timed_out", "startup_failure")
+
+Read = Callable[[], tuple[str | None, str]]  # (verdict "done" | "failed" | None, state)
+
+
+def usage(message: str) -> NoReturn:
+    print(f"wait-for: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def seconds(text: str) -> int:
+    match = re.fullmatch(r"(\d+)([smh]?)", text.strip())
+    if not match:
+        raise argparse.ArgumentTypeError(f"'{text}' is not a duration like 90, 90s or 20m")
+    value = int(match.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[match.group(2)]
+    if not 0 < value <= MAX_TIMEOUT:
+        raise argparse.ArgumentTypeError(f"timeout must be 1s..20m, got {text}; use a timer for longer waits")
+    return value
+
+
+def tail(text: str, limit: int = 120) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    last = lines[-1] if lines else ""
+    return last if len(last) <= limit else last[: limit - 3] + "..."
+
+
+def run_cmd(argv: list[str]) -> tuple[int | None, str, str]:
+    """Run argv; returns (exit code or None if it hung or could not start, stdout, stderr)."""
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=READ_TIMEOUT, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None, "", f"no answer within {READ_TIMEOUT}s"
+    except OSError as error:
+        return None, "", str(error)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def unreadable(code: int | None, stderr: str) -> str:
+    reason = f"exit {code}" if code is not None else "no result"
+    detail = tail(stderr)
+    return f"unreadable ({reason}{': ' + detail if detail else ''})"
+
+
+def command_reader(argv: list[str], done: re.Pattern[str], fail: re.Pattern[str] | None) -> Read:
+    def read() -> tuple[str | None, str]:
+        code, out, err = run_cmd(argv)
+        if code != 0:
+            return None, unreadable(code, err)
+        state = tail(out, 300) or "(no output)"
+        if done.search(state):
+            return "done", state
+        if fail and fail.search(state):
+            return "failed", state
+        return None, state
+
+    return read
+
+
+def gh_json(args: list[str]) -> tuple[object | None, str]:
+    code, out, err = run_cmd(["gh", *args])
+    if code != 0:
+        return None, unreadable(code, err)
+    try:
+        return json.loads(out), ""
+    except ValueError:
+        return None, "unreadable (gh returned no JSON)"
+
+
+def run_reader(repo: str, run_id: str | None, workflow: str | None, sha: str | None) -> Read:
+    found = {"id": run_id}
+
+    def read() -> tuple[str | None, str]:
+        if found["id"] is None:
+            runs, error = gh_json([
+                "run", "list", "-R", repo, "--workflow", workflow or "", "--commit", sha or "",
+                "--json", "databaseId,createdAt", "--limit", "20",
+            ])
+            if runs is None:
+                return None, error
+            if not runs:
+                return None, f"no run of {workflow} on {(sha or '')[:7]} yet"
+            found["id"] = str(max(runs, key=lambda r: r["createdAt"])["databaseId"])
+        view, error = gh_json([
+            "run", "view", found["id"], "-R", repo, "--json", "status,conclusion,url,workflowName,jobs",
+        ])
+        if view is None:
+            return None, error
+        name = f"{view['workflowName']} run {found['id']}"
+        if view["status"] != "completed":
+            return None, f"{name} {view['status']}"
+        conclusion = view["conclusion"] or "unknown"
+        if conclusion == "success":
+            return "done", f"{name} completed success {view['url']}"
+        failed = [job["name"] for job in view.get("jobs") or [] if job.get("conclusion") in FAILED_JOB]
+        jobs = f" (failed: {', '.join(failed)})" if failed else ""
+        return "failed", f"{name} completed {conclusion}{jobs} {view['url']}"
+
+    return read
+
+
+def wait(read: Read, every: int, timeout: int) -> NoReturn:
+    deadline = time.monotonic() + timeout
+    last = None
+    while True:
+        verdict, state = read()
+        if state != last:
+            print(f"{time.strftime('%H:%M:%S')} {state}", flush=True)
+            last = state
+        if verdict == "done":
+            print(f"DONE {state}", flush=True)
+            sys.exit(0)
+        if verdict == "failed":
+            print(f"FAILED {state}", flush=True)
+            sys.exit(1)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            print(f"TIMEOUT {state}", flush=True)
+            sys.exit(124)
+        time.sleep(min(every, remaining))
+
+
+def resolve_repo(repo: str | None) -> str:
+    if repo:
+        return repo
+    code, out, err = run_cmd(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
+    if code != 0 or not out.strip():
+        usage(f"no --repo given and the current directory has no GitHub repo ({tail(err)})")
+    return out.strip()
+
+
+def full_sha(repo: str, sha: str) -> str:
+    if re.fullmatch(r"[0-9a-f]{40}", sha):
+        return sha
+    code, out, err = run_cmd(["gh", "api", f"repos/{repo}/commits/{sha}", "--jq", ".sha"])
+    if code != 0 or not re.fullmatch(r"[0-9a-f]{40}", out.strip()):
+        usage(f"cannot resolve commit '{sha}' in {repo} ({tail(err)})")
+    return out.strip()
+
+
+def main(argv: list[str]) -> NoReturn:
+    parser = argparse.ArgumentParser(
+        prog="wait-for", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = parser.add_subparsers(dest="mode", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--every", type=int, default=30, help="seconds between rounds (default 30, min 5)")
+    common.add_argument("--timeout", type=seconds, default=MAX_TIMEOUT, help="give up after this long (default and max 20m)")
+
+    cmd = sub.add_parser("cmd", parents=[common], help="poll a command's last output line")
+    cmd.add_argument("--done", required=True, help="regex on the state that means success")
+    cmd.add_argument("--fail", help="regex on the state that means failure")
+    cmd.add_argument("command", nargs=argparse.REMAINDER, help="-- COMMAND [ARG...]")
+
+    run = sub.add_parser("run", parents=[common], help="wait for a GitHub Actions run")
+    run.add_argument("run", nargs="?", help="run ID or run URL")
+    run.add_argument("--repo", help="owner/name (default: from the URL or the current checkout)")
+    run.add_argument("--workflow", help="workflow file or name, with --sha")
+    run.add_argument("--sha", help="commit the run belongs to, with --workflow")
+
+    args = parser.parse_args(argv)
+    every = max(args.every, MIN_EVERY)
+    if args.mode == "cmd":
+        command = args.command[1:] if args.command[:1] == ["--"] else args.command
+        if not command:
+            usage("cmd needs a COMMAND after --")
+        try:
+            done = re.compile(args.done)
+            fail = re.compile(args.fail) if args.fail else None
+        except re.error as error:
+            usage(f"bad regex: {error}")
+        wait(command_reader(command, done, fail), every, args.timeout)
+
+    if bool(args.run) == bool(args.workflow or args.sha) or bool(args.workflow) != bool(args.sha):
+        usage("run needs either RUN_ID|RUN_URL or both --workflow and --sha")
+    run_id = None
+    repo = args.repo
+    if args.run:
+        url = re.fullmatch(r"https?://github\.com/([^/\s]+/[^/\s]+)/actions/runs/(\d+)\S*", args.run)
+        if url:
+            repo, run_id = repo or url.group(1), url.group(2)
+        elif re.fullmatch(r"\d+", args.run):
+            run_id = args.run
+        else:
+            usage(f"'{args.run}' is not a run ID or run URL")
+    repo = resolve_repo(repo)
+    sha = full_sha(repo, args.sha) if args.sha else None
+    wait(run_reader(repo, run_id, args.workflow, sha), every, args.timeout)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except KeyboardInterrupt:
+        sys.exit(130)
