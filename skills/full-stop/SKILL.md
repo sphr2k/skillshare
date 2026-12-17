@@ -8,7 +8,7 @@ description: Complete a coding change through tests, PR, review and CI without m
 Do the same work as `full-send`, but stop with the PR ready for the user to merge.
 Never merge it.
 
-Read [full-send](../full-send/SKILL.md) and follow its workflow, proof rules,
+Load the `full-send` skill and follow its workflow, proof rules,
 review, and babysitting steps. A "full stop" request **or repository AGENTS.md
 default** authorizes ordinary coding work without a separate "full send"
 request, **not** permission to override test, runtime or production
