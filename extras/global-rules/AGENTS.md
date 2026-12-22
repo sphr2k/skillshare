@@ -2,6 +2,16 @@
 
 Gemeinsame Regeln für Claude, Codex, agy, opencode und Grok. Quelle ist das Skillshare-Extra `global-rules` (`~/.config/skillshare/extras/global-rules/AGENTS.md`); die Dateien der Tools sind Symlinks darauf.
 
+## Kein Enterprise
+
+Jan ist der einzige Nutzer. Das gilt in allen seinen Projekten, solange er oder das Repo nichts anderes sagt.
+
+- **Direkter Weg.** Ausfälle und Neustarts sind okay. Stell in einem Schritt um: keine Zwischenlösung, kein Parallelbetrieb, keine Übergangsphase, keine Kompatibilitätsschicht.
+- **Durch Benutzen prüfen.** Ausrollen, benutzen, reparieren was bricht. Keine Proben, Drills, Nachweissammlungen oder Tests über das Nötige hinaus.
+- **Nichts dazuerfinden.** Keine eigenen Gates, Prüfungen, Vorbedingungen oder Abnahmekriterien, auch nicht in Tickets, ADRs und Aufträgen an Subagents. Hältst du eins für nötig, frag vorher.
+- **Geschützt bleiben** nur Daten, die sich nicht wiederherstellen lassen, Zugangsdaten und Geld.
+- Gib diese Regeln an jeden Subagent weiter.
+
 ## Warten
 
 Gewartet wird mit einem **Watch**, der dich beim Endzustand weckt. Nimm den ersten passenden, ohne Rückfrage:
