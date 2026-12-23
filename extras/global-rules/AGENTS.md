@@ -18,6 +18,14 @@ Jan ist der einzige Nutzer. Das gilt in allen seinen Projekten, solange er oder 
 - **CI und Cloud-CD** holen Secrets weiter über Forge.
 - **OpenTofu:** Secrets kommen als `TF_VAR_*` von außen, als `ephemeral` Variable in Write-only-Attribute. Keine Secret-Data-Sources und keine Secrets im State, wo der Provider es zulässt.
 
+## Versionen und Commits
+
+- **SemVer ist die Regel** für jedes Produkt, das veröffentlicht wird. Ausnahmen: `sphr2k/mcp` (Commit und Digest), `sphr2k/ci` (Commit-SHA) und reine Deployment-Repos wie `cloud` und `homelab`. Weitere Ausnahmen entscheidet Jan.
+- **PR-Titel sind Conventional Commits,** in jedem Repo. Gemergt wird per Squash, der Titel wird zur Commit-Nachricht und bestimmt die Version: `feat:` hebt Minor, `fix:` und alle anderen Typen heben Patch. Ein Bruch bekommt `!` (`feat!:`) und hebt Major, vor v1.0.0 nur Minor.
+- **Ein Merge ist ein Release.** Ändert er das Produkt, veröffentlicht die CI sofort eine Version. Sag das dazu, wenn du um die Merge-Freigabe bittest. Ausrollen ist ein eigener Schritt mit eigener Freigabe.
+- **Nichts von Hand:** keine Versionsnummern im Code, keine Tags, keine GitHub-Releases. v1.0.0 gibt nur Jan frei.
+- **Neue Projekte** kommen aus dem Copier-Scaffold in `sphr2k/ci`, CI-Logik aus dessen Workflows. Fehlt dort etwas, wird es dort ergänzt, nicht im Produkt-Repo. Deployments pinnen Version und Digest.
+
 ## Warten
 
 Gewartet wird mit einem **Watch**, der dich beim Endzustand weckt. Nimm den ersten passenden, ohne Rückfrage:
