@@ -12,6 +12,12 @@ Jan ist der einzige Nutzer. Das gilt in allen seinen Projekten, solange er oder 
 - **Geschützt bleiben** nur Daten, die sich nicht wiederherstellen lassen, Zugangsdaten und Geld.
 - Gib diese Regeln an jeden Subagent weiter.
 
+## Secrets
+
+- **Lokal lädt fnox.** Doppler ist die Quelle, `fnox.toml` im Repo nennt die nötigen Secrets, Aufruf über `fnox exec -- …`. Kein `doppler run` oder `doppler secrets get` in neuem Code; bestehende Aufrufe stellst du um, wenn du das Repo ohnehin änderst. fnox ist global über mise installiert, nicht im Projekt pinnen.
+- **CI und Cloud-CD** holen Secrets weiter über Forge.
+- **OpenTofu:** Secrets kommen als `TF_VAR_*` von außen, als `ephemeral` Variable in Write-only-Attribute. Keine Secret-Data-Sources und keine Secrets im State, wo der Provider es zulässt.
+
 ## Warten
 
 Gewartet wird mit einem **Watch**, der dich beim Endzustand weckt. Nimm den ersten passenden, ohne Rückfrage:
