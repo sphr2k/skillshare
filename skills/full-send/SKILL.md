@@ -92,7 +92,9 @@ Full confidence means all of these are true on the latest commit:
 Merge with the method the repo uses. Check the allowed methods and recent merged
 PRs. If the repo uses a merge queue or auto-merge, stay until GitHub reports the
 PR as merged. Merge through branch protection as configured. Never use `--admin`
-or other bypasses. You can ignore automated reviews that request "needs human
+or other bypasses, unless the repository's agent guide allows it for a missing
+approval, as in `sphr2k/ci`. Then confirm first that every required check is
+green on the head you merge, because `--admin` skips the checks too. You can ignore automated reviews that request "needs human
 review" if you have high confidence in your changes.
 
 ## Asking the user
