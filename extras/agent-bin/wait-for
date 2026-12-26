@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
 """wait-for: wait until a state is reached, deterministically. Run it in the background.
 
   wait-for cmd --done REGEX [--fail REGEX] [--every 30] [--timeout 20m] -- COMMAND [ARG...]
