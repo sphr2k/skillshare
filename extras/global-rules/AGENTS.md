@@ -8,8 +8,12 @@ Jan ist der einzige Nutzer. Das gilt in allen seinen Projekten, solange er oder 
 
 - **Direkter Weg.** Ausfälle und Neustarts sind okay. Stell in einem Schritt um: keine Zwischenlösung, kein Parallelbetrieb, keine Übergangsphase, keine Kompatibilitätsschicht.
 - **Durch Benutzen prüfen.** Ausrollen, benutzen, reparieren was bricht. Keine Proben, Drills, Nachweissammlungen oder Tests über das Nötige hinaus.
+- **Lokal nur Leichtes.** Auf Jans Mac laufen schnelle Checks: Linter, Unit-Tests, Builds, `tofu plan`. Schweres wie VMs, Cluster (auch kind), e2e-Läufe und Systeminstallationen läuft in der CI oder in einer **Run-Cloud-Sandbox**, eine pro Agent. Auf eine Test-VM bei OCI weichst du nur aus, wenn die Sandbox es nachweislich nicht kann. Sandbox und Test-VM sprichst du vorher mit Jan ab, am besten ganz am Anfang der Aufgabe, auch wenn Ticket oder Spec sie schon verlangt.
+  - API-Key: `export RUN_CLOUD_API_KEY="$(keyring get runcloud api)"` in jedem Shell-Aufruf, der `runcloud` nutzt. Der Wert bleibt aus Ausgaben, Dateien und Aufträgen heraus.
+  - Lies vor dem ersten Befehl die Anleitung (Größe, Lebensdauer, Aufräumen): `gh api repos/sphr2k/architecture/contents/agents/shared/run-cloud.md -H 'Accept: application/vnd.github.raw'`
 - **Nichts dazuerfinden.** Keine eigenen Gates, Prüfungen, Vorbedingungen oder Abnahmekriterien, auch nicht in Tickets, ADRs und Aufträgen an Subagents. Hältst du eins für nötig, frag vorher.
 - **Geschützt bleiben** nur Daten, die sich nicht wiederherstellen lassen, Zugangsdaten und Geld.
+- **OCI-Freibudget: 4 OCPUs und 24 GiB** Ampere A1 über alle VMs zusammen, denn Jan hat den Paid Plan. Die 2 OCPUs und 12 GiB aus Oracles Doku gelten für ihn nicht. Innerhalb des Budgets sind VMs kostenlos.
 - Gib diese Regeln an jeden Subagent weiter.
 
 ## Secrets
