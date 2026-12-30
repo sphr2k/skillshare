@@ -22,7 +22,8 @@ Jan ist der einzige Nutzer. Das gilt in allen seinen Projekten, solange er oder 
 
 - **SemVer ist die Regel** für jedes Produkt, das veröffentlicht wird. Ausnahmen: `sphr2k/ci` (gilt immer der Stand von `main`) und reine Deployment-Repos wie `cloud` und `homelab`. Weitere Ausnahmen entscheidet Jan.
 - **PR-Titel sind Conventional Commits,** in jedem Repo. Gemergt wird per Squash, der Titel wird zur Commit-Nachricht und bestimmt die Version: `feat:` hebt Minor, `fix:` und alle anderen Typen heben Patch. Ein Bruch bekommt `!` (`feat!:`) und hebt Major, vor v1.0.0 nur Minor.
-- **Ein Merge ist ein Release.** Ändert er das Produkt, veröffentlicht die CI sofort eine Version. Sag das dazu, wenn du um die Merge-Freigabe bittest. Ausrollen ist ein eigener Schritt mit eigener Freigabe.
+- **Ein Merge ist ein Release.** Ändert er das Produkt, veröffentlicht die CI sofort eine Version. Sag das dazu, wenn du um die Merge-Freigabe bittest. Ausrollen ist ein eigener Schritt mit eigener Freigabe. Was Renovate und Argo CD nach dem Merge selbst ausrollen, braucht keine eigene Freigabe. `apply host` schon.
+- **Automerge:** In `homelab` und `platform` schaltest du bei einem fertigen, geprüften PR Automerge ein. Jan gibt selbst frei: Breaking Changes (`!`), alles in `ci` und Änderungen, die Daten, Zugangsdaten oder Geld gefährden können. „full stop“ oder ein Hinweis im Auftrag hebt Automerge auf.
 - **Nichts von Hand:** keine Versionsnummern im Code, keine Tags, keine GitHub-Releases. v1.0.0 gibt nur Jan frei.
 - **Neue Projekte** kommen aus dem Copier-Scaffold in `sphr2k/ci`, CI-Logik aus dessen Workflows. Fehlt dort etwas, wird es dort ergänzt, nicht im Produkt-Repo. Deployments pinnen Version und Digest.
 
